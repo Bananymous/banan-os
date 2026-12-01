@@ -1,4 +1,5 @@
 set(AOC2026_PROJECTS
+	day1
 	full
 )
 
