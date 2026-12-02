@@ -2,7 +2,7 @@
 
 NAME='xbanan'
 VERSION='git'
-DOWNLOAD_URL="https://git.bananymous.com/Bananymous/xbanan.git#dde9b4095d74f2c1785035d735b9f3ebb1290cf2"
+DOWNLOAD_URL="https://git.bananymous.com/Bananymous/xbanan.git#ad84dbd5fbafe4bedf733d9493c45037b84fccc0"
 DEPENDENCIES=('xorgproto')
 
 configure() {
