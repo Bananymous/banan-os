@@ -1,4 +1,4 @@
-#include <BAN/StringView.h>
+#include <BAN/Math.h>
 #include <BAN/Vector.h>
 
 #include <inttypes.h>
@@ -14,24 +14,80 @@ using u16 = uint16_t;
 using u32 = uint32_t;
 using u64 = uint64_t;
 
-static BAN::Vector<BAN::Vector<bool>> parse_input(FILE* fp)
+struct Point
 {
-	BAN::Vector<BAN::Vector<bool>> result;
+	u16 x, y;
+};
+
+struct Map
+{
+	BAN::Vector<Point> points;
+
+	u16 w, h;
+	BAN::Vector<uint64_t> bitmap;
+
+	bool contains(u16 x, u16 y) const
+	{
+		if (x >= w || y >= h)
+			return false;
+		const u32 idx = y * w + x;
+		return bitmap[idx / 64] & ((u64)1 << (idx % 64));
+	}
+};
+
+static const Map parse_input(FILE* fp)
+{
+	Map result {};
 
 	char buffer[1024];
 	while (fgets(buffer, sizeof(buffer), fp))
 	{
-		auto line = BAN::StringView(buffer);
-		ASSERT(line.back() == '\n');
+		u16 x = 0;
+		for (; buffer[x] == '#' || buffer[x] == '.'; x++)
+			if (buffer[x] == '#')
+				MUST(result.points.push_back({ .x = x, .y = result.h }));
+		result.w = BAN::Math::max(result.w, x);
+		result.h++;
+	}
 
-		line = line.substring(0, line.size() - 1);
-		if (line.empty())
-			break;
+	MUST(result.bitmap.resize((result.w * result.h + 63) / 64, 0));
+	for (const auto point : result.points)
+	{
+		const u32 idx = point.y * result.w + point.x;
+		result.bitmap[idx / 64] |= (u64)1 << (idx % 64);
+	}
 
-		BAN::Vector<bool> row(line.size());
-		for (size_t i = 0; i < line.size(); i++)
-			row[i] = (line[i] == '#');
-		MUST(result.push_back(BAN::move(row)));
+	return result;
+}
+
+static i64 solve(FILE* fp, bool allow_diagonal)
+{
+	const auto map = parse_input(fp);
+
+	i64 result = 0;
+	for (size_t i = 0; i < map.points.size(); i++)
+	{
+		for (size_t j = i + 1; j < map.points.size(); j++)
+		{
+			const auto p1 = map.points[i];
+			const auto p2 = map.points[j];
+
+			if (allow_diagonal)
+			{
+				if (p1.x >= p2.x)
+					continue;
+			}
+			else
+			{
+				if (p1.y != p2.y)
+					break;
+			}
+
+			const u16 dx = p2.x - p1.x;
+			const u16 dy = p2.y - p1.y;
+			result += map.contains(p1.x - dy, p1.y + dx)
+			       && map.contains(p2.x - dy, p2.y + dx);
+		}
 	}
 
 	return result;
@@ -39,46 +95,12 @@ static BAN::Vector<BAN::Vector<bool>> parse_input(FILE* fp)
 
 i64 part1(FILE* fp)
 {
-	const auto grid = parse_input(fp);
-	const u32 h = grid.size(), w = grid[0].size();
-
-	i64 result = 0;
-	for (u32 y = 0; y < h; y++)
-	{
-		for (u32 x = 0; x < w; x++)
-		{
-			if (!grid[y][x])
-				continue;
-
-			const u32 max_w = BAN::Math::min(h - y, w - x);
-			for (u32 w = 1; w < max_w; w++)
-				result += grid[y][x + w] && grid[y + w][x] && grid[y + w][x + w];
-		}
-	}
-
-	return result;
+	return solve(fp, false);
 }
 
 i64 part2(FILE* fp)
 {
-	const auto grid = parse_input(fp);
-	const u32 h = grid.size(), w = grid[0].size();
-
-	i64 result = 0;
-	for (u32 y = 0; y < h; y++)
-	{
-		for (u32 x = 0; x < w; x++)
-		{
-			if (!grid[y][x])
-				continue;
-
-			for (u32 dy = 0; y + dy < h && dy <= x; dy++)
-				for (u32 dx = 1; x + dx < w && y + dy + dx < h; dx++)
-					result += grid[y + dy][x + dx] && grid[y + dx][x - dy] && grid[y + dy + dx][x + dx - dy];
-		}
-	}
-
-	return result;
+	return solve(fp, true);
 }
 
 int main(int argc, char** argv)
