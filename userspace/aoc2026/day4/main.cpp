@@ -18,17 +18,17 @@ static i64 get_min_instruction_length(BAN::StringView barcode)
 {
 	for (size_t insn_len = 1; insn_len < barcode.size(); insn_len++)
 	{
-		auto insn = BAN::String(barcode.substring(0, insn_len));
-
-		for (size_t i = insn_len; i < barcode.size(); i++)
+		for (size_t i = 0; i < insn_len; i++)
 		{
-			if (barcode[i] == '?')
-				continue;
-			if (insn[i % insn_len] == barcode[i])
-				continue;
-			if (insn[i % insn_len] != '?')
-				goto impossible_len;
-			insn[i % insn_len] = barcode[i];
+			char instruction = '?';
+			for (size_t j = i; j < barcode.size(); j += insn_len)
+			{
+				if (barcode[j] == '?' || barcode[j] == instruction)
+					continue;
+				if (instruction != '?')
+					goto impossible_len;
+				instruction = barcode[j];
+			}
 		}
 
 		return insn_len;
