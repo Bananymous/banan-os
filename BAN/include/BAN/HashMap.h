@@ -99,11 +99,11 @@ namespace BAN
 		struct EntryHash
 		{
 			template<detail::HashMapFindable<Key, HASH, COMP> U>
-			constexpr bool operator()(const U& a)
+			constexpr hash_t operator()(const U& a)
 			{
 				return HASH()(a);
 			}
-			constexpr bool operator()(const Entry& a)
+			constexpr hash_t operator()(const Entry& a)
 			{
 				return HASH()(a.key);
 			}
