@@ -4,6 +4,7 @@ set(AOC2026_PROJECTS
 	day3
 	day4
 	day5
+	day6
 	full
 )
 
