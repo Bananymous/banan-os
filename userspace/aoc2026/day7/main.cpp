@@ -1,5 +1,4 @@
 #include <BAN/HashMap.h>
-#include <BAN/Optional.h>
 #include <BAN/Vector.h>
 
 #include <ctype.h>
@@ -16,32 +15,29 @@ using u16 = uint16_t;
 using u32 = uint32_t;
 using u64 = uint64_t;
 
-struct Instruction
-{
-	enum class Type {
-		Absolute,
-		Relative,
-		Middle,
-	} type;
-
-	union {
-		struct {
-			i32 x, y;
-		} abs;
-		struct {
-			i32 x, y;
-			u64 a;
-		} rel;
-		struct {
-			u64 a;
-			u64 b;
-		} mid;
-	} as;
-};
-
 struct Point
 {
 	i32 x, y;
+};
+
+struct Equation
+{
+	BAN::HashMap<u32, i32> scalars;
+	Point equal;
+
+	u32 pivot() const
+	{
+		u32 min_idx = UINT32_MAX;
+		for (const auto& [idx, _] : scalars)
+			min_idx = BAN::Math::min(idx, min_idx);
+		return min_idx;
+	}
+};
+
+struct ParsedInput
+{
+	BAN::HashMap<u64, u32> name_to_idx;
+	BAN::Vector<Equation> equations;
 };
 
 static inline constexpr u64 name_to_u64(const char* name)
@@ -52,73 +48,159 @@ static inline constexpr u64 name_to_u64(const char* name)
 	return result;
 }
 
-static BAN::HashMap<u64, BAN::Vector<Instruction>> parse_input(FILE* fp)
+static ParsedInput parse_input(FILE* fp)
 {
-	BAN::HashMap<u64, BAN::Vector<Instruction>> result;
+	ParsedInput result;
+
+	const auto name_to_idx = [&result](const char* name) {
+		const u64 name_u64 = name_to_u64(name);
+		auto it = result.name_to_idx.find(name_u64);
+		if (it == result.name_to_idx.end())
+			it = MUST(result.name_to_idx.insert(name_u64, result.name_to_idx.size()));
+		return it->value;
+	};
 
 	char buffer[128];
 	while (fgets(buffer, sizeof(buffer), fp) && isupper(buffer[0]))
 	{
-		int x, y;
+		int x = 0, y = 0;
 		char label[3][9];
 
-		Instruction insn;
+		Equation equation;
+
 		if      (sscanf(buffer, "%s is at %d,%d", label[0], &x, &y) == 3)
-			insn = { .type = Instruction::Type::Absolute, .as = { .abs = { .x = x, .y = y } } };
+		{
+			MUST(equation.scalars.insert(name_to_idx(label[0]),  1));
+		}
 		else if (sscanf(buffer, "%s is %d,%d from %s", label[0], &x, &y, label[1]) == 4)
-			insn = { .type = Instruction::Type::Relative, .as = { .rel = { .x = x, .y = y, .a = name_to_u64(label[1]) } } };
+		{
+			MUST(equation.scalars.insert(name_to_idx(label[0]),  1));
+			MUST(equation.scalars.insert(name_to_idx(label[1]), -1));
+		}
 		else if (sscanf(buffer, "%s is between %s and %s", label[0], label[1], label[2]) == 3)
-			insn = { .type = Instruction::Type::Middle,   .as = { .mid = { .a = name_to_u64(label[1]), .b = name_to_u64(label[2]) } } };
+		{
+			MUST(equation.scalars.insert(name_to_idx(label[0]),  2));
+			MUST(equation.scalars.insert(name_to_idx(label[1]), -1));
+			MUST(equation.scalars.insert(name_to_idx(label[2]), -1));
+		}
 		else
 			ASSERT_NOT_REACHED();
 
-		const u64 name = name_to_u64(label[0]);
+		equation.equal = { .x = x, .y = y };
 
-		auto it = result.find(name);
-		if (it == result.end())
-			it = MUST(result.emplace(name));
-		MUST(it->value.push_back(insn));
+		MUST(result.equations.push_back(BAN::move(equation)));
 	}
 
 	return result;
 }
 
-static BAN::Optional<Point> resolve_part1(u64 name, const BAN::HashMap<u64, BAN::Vector<Instruction>>& instructions)
+static void transform_to_row_echelon(BAN::Span<Equation> equations, u32 num_columns)
 {
-	auto it = instructions.find(name);
-	if (it == instructions.end())
-		return {};
+	// TODO: optimize this. there is no need to transform the whole matrix
 
-	for (const auto& insn : it->value)
+	const auto value_or_zero = [](const BAN::HashMap<u32, i32>& values, u32 key) {
+		auto it = values.find(key);
+		return (it == values.end()) ? 0 : it->value;
+	};
+
+	for (u32 col = 0, row = 0; col < num_columns && row < equations.size(); col++)
 	{
-		switch (insn.type)
+		const u32 pivot_idx = [&]() -> u32 {
+			for (u32 i = row; i < equations.size(); i++)
+				if (equations[i].scalars.contains(col))
+					return i;
+			return UINT32_MAX;
+		}();
+
+		if (pivot_idx == UINT32_MAX)
+			continue;
+
+		BAN::swap(equations[row], equations[pivot_idx]);
+
+		const auto& pivot_eq = equations[row];
+		const auto pivot_scalar = pivot_eq.scalars[col];
+
+		for (u32 other_idx = 0; other_idx < equations.size(); other_idx++)
 		{
-			case Instruction::Type::Absolute:
-				return Point { .x = insn.as.abs.x, .y = insn.as.abs.y };
-			case Instruction::Type::Relative:
-				if (const auto point = resolve_part1(insn.as.rel.a, instructions); point.has_value())
-					return Point { .x = point->x + insn.as.rel.x, .y = point->y + insn.as.rel.y };
-				break;
-			case Instruction::Type::Middle:
-				if (const auto p1 = resolve_part1(insn.as.mid.a, instructions); p1.has_value())
-					if (const auto p2 = resolve_part1(insn.as.mid.b, instructions); p2.has_value())
-						return Point { .x = (p1->x + p2->x) / 2, .y = (p1->y + p2->y) / 2 };
-				break;
+			auto& other_eq = equations[other_idx];
+			if (&other_eq == &pivot_eq)
+				continue;
+
+			const auto other_scalar = value_or_zero(other_eq.scalars, col);
+			if (other_scalar == 0)
+				continue;
+
+			const auto scalar_lcm = BAN::Math::lcm(other_scalar, pivot_scalar);
+			const auto pivot_mult = scalar_lcm / pivot_scalar;
+			const auto other_mult = scalar_lcm / other_scalar;
+
+			for (auto& [_, scalar] : other_eq.scalars)
+				scalar *= other_mult;
+
+			for (const auto& [col, scalar] : pivot_eq.scalars)
+			{
+				auto it = other_eq.scalars.find(col);
+				if (it == other_eq.scalars.end())
+					it = MUST(other_eq.scalars.insert(col, 0));
+				it->value -= scalar * pivot_mult;
+			}
+
+			for (auto it = other_eq.scalars.begin(); it != other_eq.scalars.end();)
+				it = (it->value == 0)
+					? other_eq.scalars.remove(it)
+					: BAN::next(it, 1);
+
+			other_eq.equal = {
+				.x = other_eq.equal.x * other_mult - pivot_eq.equal.x * pivot_mult,
+				.y = other_eq.equal.y * other_mult - pivot_eq.equal.y * pivot_mult,
+			};
 		}
+
+		row++;
+	}
+}
+
+static Point evaluate_from_row_echelon(u32 idx, BAN::Span<const Equation> equations, int depth = 0)
+{
+	// TODO: binary search but reduction takes 10x more time than this so idc
+
+	for (const auto& equation : equations)
+	{
+		if (equation.pivot() != idx)
+			continue;
+
+		Point result = equation.equal;
+
+		for (const auto& [var, scalar] : equation.scalars)
+		{
+			if (var == idx)
+				continue;
+			const auto resolved = evaluate_from_row_echelon(var, equations, depth + 1);
+			result.x -= scalar * resolved.x;
+			result.y -= scalar * resolved.y;
+		}
+
+		return Point {
+			.x = result.x / equation.scalars[idx],
+			.y = result.y / equation.scalars[idx],
+		};
 	}
 
-	return {};
+	ASSERT_NOT_REACHED();
 }
 
 Point part1(FILE* fp)
 {
-	return resolve_part1(name_to_u64("SHOVEL"), parse_input(fp)).value();
+	auto input = parse_input(fp);
+	transform_to_row_echelon(input.equations.span(), input.name_to_idx.size());
+	return evaluate_from_row_echelon(input.name_to_idx[name_to_u64("SHOVEL")], input.equations.span());
 }
 
 Point part2(FILE* fp)
 {
-	(void)fp;
-	return {};
+	auto input = parse_input(fp);
+	transform_to_row_echelon(input.equations.span(), input.name_to_idx.size());
+	return evaluate_from_row_echelon(input.name_to_idx[name_to_u64("X")], input.equations.span());
 }
 
 int main(int argc, char** argv)
